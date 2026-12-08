@@ -25,7 +25,7 @@ from app.models.exam import (
     ExamSessionQuestion,
     ExamTemplate,
 )
-from app.models.mcq import Question
+from app.models.mcq import Question, QuestionSource
 from app.models.performance import (
     IncorrectQuestionRecord,
     QuestionExposureHistory,
@@ -126,7 +126,9 @@ def start_regular_exam(
     duration_minutes: int = 30,
     difficulty: str | None = None,
     domain_id: UUID | None = None,
+    topic_id: UUID | None = None,
     template_id: UUID | None = None,
+    exam_mode: str = "practice",
     exclude_previously_exposed: bool = True,
     auto_generate_if_insufficient: bool = False,
     ai_client: OllamaClient | None = None,
@@ -147,6 +149,8 @@ def start_regular_exam(
     )
     if domain_id is not None:
         stmt = stmt.where(Question.domain_id == domain_id)
+    if topic_id is not None:
+        stmt = stmt.where(Question.topic_id == topic_id)
     if difficulty is not None:
         stmt = stmt.where(Question.difficulty == difficulty)
 
@@ -163,6 +167,7 @@ def start_regular_exam(
             count=shortfall,
             difficulty=difficulty or (template.default_difficulty if template else "brutal"),
             domain_id=domain_id,
+            topic_id=topic_id,
             template_id=template_id,
             ai_client=ai_client,
         )
@@ -183,11 +188,17 @@ def start_regular_exam(
 
     random.shuffle(pool)
     selected = pool[:question_count]
+    mode_labels = {
+        "practice": "Practice Exam",
+        "full_mock": "Full Mock Exam",
+        "custom": "Custom Exam",
+    }
+    mode_label = mode_labels.get(exam_mode, "Practice Exam")
     return create_exam_session_from_questions(
         db,
         certification_id=certification_id,
         questions=selected,
-        title=f"{cert.code} Practice Exam ({len(selected)} Questions)",
+        title=f"{cert.code} {mode_label} ({len(selected)} Questions)",
         session_type="regular",
         duration_minutes=duration_minutes,
         template_id=template_id,
@@ -592,29 +603,63 @@ def get_exam_review_payload(db: Session, session_id: UUID) -> dict[str, Any]:
         a.session_question_id: a for a in (latest_attempt.answers if latest_attempt else [])
     }
 
+    q_ids = [sq.question_id for sq in session_obj.session_questions]
+    sources_by_q: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
+    if q_ids:
+        for src in db.scalars(
+            select(QuestionSource).where(QuestionSource.question_id.in_(q_ids))
+        ).all():
+            sources_by_q[src.question_id].append(
+                {
+                    "source_title": src.source_title,
+                    "source_url_or_path": src.source_url_or_path,
+                    "is_inferred": src.is_inferred,
+                }
+            )
+
+    difficulty_counts: dict[str, dict[str, int]] = defaultdict(lambda: {"total": 0, "correct": 0})
     review_items: list[dict[str, Any]] = []
     for sq in session_obj.session_questions:
         snap = sq.question_snapshot
         ans = answers_by_sq.get(sq.id)
+        is_corr = bool(ans.is_correct) if ans else False
+        diff = str(snap.get("difficulty") or "brutal")
+        difficulty_counts[diff]["total"] += 1
+        if is_corr:
+            difficulty_counts[diff]["correct"] += 1
+
         review_items.append(
             {
                 "session_question_id": str(sq.id),
                 "question_id": str(sq.question_id),
                 "display_order": sq.display_order,
                 "question_type": snap.get("question_type"),
-                "difficulty": snap.get("difficulty"),
+                "difficulty": diff,
                 "scenario_text": snap.get("scenario_text"),
                 "question_text": snap.get("question_text"),
                 "selected_option_keys": ans.selected_option_keys if ans else [],
-                "is_correct": ans.is_correct if ans else False,
+                "is_correct": is_corr,
                 "marks_awarded": str(
                     ans.marks_awarded if ans and ans.marks_awarded is not None else "0.00"
                 ),
                 "max_marks": str(sq.max_marks),
                 "explanation": snap.get("explanation", ""),
                 "options": snap.get("options", []),
+                "source_references": sources_by_q.get(sq.question_id, []),
             }
         )
+
+    difficulty_breakdown = [
+        {
+            "difficulty": diff,
+            "total": stats["total"],
+            "correct": stats["correct"],
+            "percentage": round((stats["correct"] / stats["total"]) * 100.0, 2)
+            if stats["total"]
+            else 0.0,
+        }
+        for diff, stats in difficulty_counts.items()
+    ]
 
     res = session_obj.result
     return {
@@ -635,6 +680,7 @@ def get_exam_review_payload(db: Session, session_id: UUID) -> dict[str, Any]:
             "score_disclaimer": res.score_disclaimer,
             "domain_breakdown": res.domain_breakdown,
             "topic_breakdown": res.topic_breakdown,
+            "difficulty_breakdown": difficulty_breakdown,
             "weak_areas": res.weak_areas,
             "revision_recommendations": res.revision_recommendations,
         },

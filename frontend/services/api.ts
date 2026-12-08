@@ -4,6 +4,7 @@ import type {
   ActiveExamSession,
   AIGenerateRequest,
   AIGenerateResponse,
+  AIModelSelectResponse,
   AIModelsResponse,
   AIStatusResponse,
   AIStreamEvent,
@@ -14,24 +15,37 @@ import type {
   DashboardSummary,
   Difficulty,
   ExamReviewResponse,
+  ExamSessionSummary,
   ExamTemplateRead,
+  GlobalSearchResponse,
+  GlobalSearchScope,
   GroundingType,
   IncorrectQuestionItem,
   NoteRead,
+  QuestionBankStats,
   ReadinessResponse,
   ResourceBatchUploadResponse,
   ResourceChunkRead,
   ResourceRead,
+  RevisionSessionHistoryItem,
+  SafeRuntimeConfig,
   SubtopicRead,
   TopicRead,
+  UnresolvedWrittenItem,
+  WeakTopicItem,
   WrittenEvaluationResponse,
   WrittenQuestionItem,
+  WrittenSubmissionHistoryItem,
 } from "@/types/api";
 
 export const api = {
+  // Health & System
   getReadiness: () => apiRequest<ReadinessResponse>("/health/ready"),
   getAIStatus: () => apiRequest<AIStatusResponse>("/ai/status"),
   getAIModels: () => apiRequest<AIModelsResponse>("/ai/models"),
+  getAIConfig: () => apiRequest<SafeRuntimeConfig>("/ai/config"),
+  selectAIModel: (model: string) =>
+    apiRequest<AIModelSelectResponse>("/ai/model", { method: "PATCH", body: { model } }),
   testAI: (body?: AITestRequest) =>
     apiRequest<AITestResponse>("/ai/test", { method: "POST", body: body ?? {} }),
   generateAI: (body: AIGenerateRequest) =>
@@ -95,6 +109,23 @@ export const api = {
       }
     }
   },
+
+  // Global Search
+  globalSearch: (params: {
+    q: string;
+    scope?: GlobalSearchScope;
+    certificationId?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set("q", params.q);
+    if (params.scope && params.scope !== "all") qs.set("scope", params.scope);
+    if (params.certificationId) qs.set("certification_id", params.certificationId);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return apiRequest<GlobalSearchResponse>(`/search?${qs.toString()}`);
+  },
+
+  // Dashboard & Certifications
   getDashboard: () => apiRequest<DashboardSummary>("/dashboard"),
   getCertifications: () => apiRequest<CertificationRead[]>("/certifications"),
   createTopic: (body: {
@@ -113,10 +144,19 @@ export const api = {
   }) => apiRequest<SubtopicRead>("/certifications/subtopics", { method: "POST", body }),
 
   // Resources
-  getResources: (certificationId?: string, domainId?: string) => {
+  getResources: (params?: {
+    certificationId?: string;
+    domainId?: string;
+    resourceType?: string;
+    processingStatus?: string;
+    q?: string;
+  }) => {
     const qs = new URLSearchParams();
-    if (certificationId) qs.set("certification_id", certificationId);
-    if (domainId) qs.set("domain_id", domainId);
+    if (params?.certificationId) qs.set("certification_id", params.certificationId);
+    if (params?.domainId) qs.set("domain_id", params.domainId);
+    if (params?.resourceType) qs.set("resource_type", params.resourceType);
+    if (params?.processingStatus) qs.set("processing_status", params.processingStatus);
+    if (params?.q) qs.set("q", params.q);
     const s = qs.toString();
     return apiRequest<ResourceRead[]>(`/resources${s ? `?${s}` : ""}`);
   },
@@ -178,6 +218,23 @@ export const api = {
     return apiRequest<NoteRead[]>(`/notes${s ? `?${s}` : ""}`);
   },
   getNote: (noteId: string) => apiRequest<NoteRead>(`/notes/${noteId}`),
+  createNote: (body: {
+    certification_id: string;
+    domain_id?: string;
+    topic_id?: string;
+    subtopic_id?: string;
+    title: string;
+    summary?: string;
+    sections?: readonly {
+      section_key: string;
+      heading: string;
+      content_markdown: string;
+      is_source_supported?: boolean;
+      grounding_type?: GroundingType;
+      source_notes?: string;
+      sort_order?: number;
+    }[];
+  }) => apiRequest<NoteRead>("/notes", { method: "POST", body }),
   generateNote: (body: {
     certification_id: string;
     topic_title: string;
@@ -235,15 +292,16 @@ export const api = {
     duration_minutes: number;
     default_question_count: number;
   }) => apiRequest<ExamTemplateRead>("/mcq/templates/analyze", { method: "POST", body }),
+  reanalyzeTemplate: (templateId: string) =>
+    apiRequest<ExamTemplateRead>(`/mcq/templates/${templateId}/reanalyze`, { method: "POST" }),
   getQuestionStats: (certificationId: string) =>
-    apiRequest<{ total_approved: number; previously_exposed: number; fresh_unexposed: number }>(
-      `/mcq/questions/stats?certification_id=${certificationId}`,
-    ),
+    apiRequest<QuestionBankStats>(`/mcq/questions/stats?certification_id=${certificationId}`),
   generateMcqs: (body: {
     certification_id: string;
     count: number;
     difficulty: Difficulty;
     domain_id?: string;
+    topic_id?: string;
     template_id?: string;
   }) =>
     apiRequest<{
@@ -253,13 +311,31 @@ export const api = {
       duplicate_rejected_count: number;
       status: string;
     }>("/mcq/generate", { method: "POST", body }),
+  listExamSessions: (params?: {
+    certificationId?: string;
+    sessionType?: string;
+    status?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.certificationId) qs.set("certification_id", params.certificationId);
+    if (params?.sessionType) qs.set("session_type", params.sessionType);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const s = qs.toString();
+    return apiRequest<ExamSessionSummary[]>(`/mcq/exams${s ? `?${s}` : ""}`);
+  },
+  getActiveExam: (sessionId: string) =>
+    apiRequest<ActiveExamSession>(`/mcq/exams/${sessionId}`),
   startExam: (body: {
     certification_id: string;
     question_count: number;
     duration_minutes: number;
     difficulty?: Difficulty;
     domain_id?: string;
+    topic_id?: string;
     template_id?: string;
+    exam_mode?: "practice" | "full_mock" | "custom";
     exclude_previously_exposed: boolean;
     auto_generate_if_insufficient: boolean;
   }) => apiRequest<ActiveExamSession>("/mcq/exams/start", { method: "POST", body }),
@@ -280,23 +356,48 @@ export const api = {
   getExamResults: (sessionId: string) =>
     apiRequest<ExamReviewResponse>(`/mcq/exams/${sessionId}/results`),
 
-  // Error Review & Revision Exams
+  // Error Review, Weak Topics & Revision Center
   getIncorrectQuestions: (params: {
     certificationId?: string;
+    topicId?: string;
+    difficulty?: string;
     onlyUnresolved?: boolean;
     minTimesWrong?: number;
   }) => {
     const qs = new URLSearchParams();
     if (params.certificationId) qs.set("certification_id", params.certificationId);
+    if (params.topicId) qs.set("topic_id", params.topicId);
+    if (params.difficulty) qs.set("difficulty", params.difficulty);
     if (params.onlyUnresolved) qs.set("only_unresolved", "true");
     if (params.minTimesWrong) qs.set("min_times_wrong", String(params.minTimesWrong));
     const s = qs.toString();
     return apiRequest<IncorrectQuestionItem[]>(`/revision/incorrect${s ? `?${s}` : ""}`);
   },
+  getWeakTopics: (params?: { certificationId?: string; maxAccuracy?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.certificationId) qs.set("certification_id", params.certificationId);
+    if (params?.maxAccuracy !== undefined) qs.set("max_accuracy", String(params.maxAccuracy));
+    const s = qs.toString();
+    return apiRequest<WeakTopicItem[]>(`/revision/weak-topics${s ? `?${s}` : ""}`);
+  },
+  getRevisionSessions: (certificationId?: string) =>
+    apiRequest<RevisionSessionHistoryItem[]>(
+      certificationId
+        ? `/revision/sessions?certification_id=${certificationId}`
+        : "/revision/sessions",
+    ),
+  getUnresolvedWritten: (params?: { certificationId?: string; difficulty?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.certificationId) qs.set("certification_id", params.certificationId);
+    if (params?.difficulty) qs.set("difficulty", params.difficulty);
+    const s = qs.toString();
+    return apiRequest<UnresolvedWrittenItem[]>(`/revision/written-unresolved${s ? `?${s}` : ""}`);
+  },
   startRevisionExam: (body: {
     certification_id: string;
     revision_mode: "mode_a_original_errors" | "mode_b_fresh_on_mistakes";
     only_unresolved: boolean;
+    topic_id?: string;
     domain_id?: string;
     min_times_wrong: number;
     question_count: number;
@@ -305,15 +406,28 @@ export const api = {
   }) => apiRequest<ActiveExamSession>("/revision/exams/start", { method: "POST", body }),
 
   // Written Exam Lab
-  getWrittenQuestions: (certificationId?: string, answerFormat?: string) => {
+  getWrittenQuestions: (params?: {
+    certificationId?: string;
+    answerFormat?: string;
+    difficulty?: string;
+  }) => {
     const qs = new URLSearchParams();
-    if (certificationId) qs.set("certification_id", certificationId);
-    if (answerFormat) qs.set("answer_format", answerFormat);
+    if (params?.certificationId) qs.set("certification_id", params.certificationId);
+    if (params?.answerFormat) qs.set("answer_format", params.answerFormat);
+    if (params?.difficulty) qs.set("difficulty", params.difficulty);
     const s = qs.toString();
     return apiRequest<WrittenQuestionItem[]>(`/written-exam/questions${s ? `?${s}` : ""}`);
   },
+  getWrittenSubmissions: (certificationId?: string) =>
+    apiRequest<WrittenSubmissionHistoryItem[]>(
+      certificationId
+        ? `/written-exam/submissions?certification_id=${certificationId}`
+        : "/written-exam/submissions",
+    ),
   createWrittenQuestion: (body: {
     certification_id: string;
+    domain_id?: string;
+    topic_id?: string;
     answer_format: string;
     grading_mode: "deterministic" | "hybrid" | "ai_rubric";
     difficulty: Difficulty;
@@ -324,12 +438,15 @@ export const api = {
     exact_syntax_required: boolean;
     explanation: string;
     max_marks: number;
+    required_concepts?: string[];
   }) => apiRequest("/written-exam/questions", { method: "POST", body }),
   generateWrittenQuestions: (body: {
     certification_id: string;
     count: number;
     difficulty: Difficulty;
     domain_id?: string;
+    topic_id?: string;
+    answer_formats?: string[];
   }) =>
     apiRequest<{ generated_count: number }>("/written-exam/generate", {
       method: "POST",

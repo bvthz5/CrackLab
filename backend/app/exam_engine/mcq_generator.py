@@ -142,6 +142,75 @@ TEMPLATE DOCUMENT:
     return template
 
 
+def reanalyze_template_resource(
+    db: Session,
+    *,
+    template_id: UUID,
+    ai_client: OllamaClient | None = None,
+) -> ExamTemplate:
+    """Re-analyze a saved exam template from its linked source resource without losing history."""
+    template = db.get(ExamTemplate, template_id)
+    if template is None:
+        raise NotFoundError(code="TEMPLATE_NOT_FOUND", message="Exam template not found.")
+    if template.source_resource_id is None:
+        raise NotFoundError(
+            code="TEMPLATE_RESOURCE_MISSING",
+            message="This seeded default template has no uploaded source document to reanalyze. Upload a template resource first.",
+        )
+    resource = db.get(Resource, template.source_resource_id)
+    if resource is None:
+        raise NotFoundError(
+            code="RESOURCE_NOT_FOUND",
+            message="The original template source resource could not be found.",
+        )
+    cert = db.get(Certification, template.certification_id)
+    if cert is None:
+        raise NotFoundError(code="CERTIFICATION_NOT_FOUND", message="Certification not found.")
+
+    client = ai_client or OllamaClient()
+    excerpt = resource.raw_text[:8000]
+    prompt = f"""Re-analyze this exam template structure for {cert.code} ({cert.title}).
+Extract ONLY format, style, scenario depth, option count, distractor patterns, and skills assessed.
+Do NOT copy or reproduce any exam questions.
+
+TEMPLATE DOCUMENT:
+{excerpt}"""
+
+    analysis = client.generate_structured(
+        system_prompt=TEMPLATE_ANALYSIS_SYSTEM_PROMPT,
+        user_prompt=prompt,
+        response_model=TemplateAnalysisResult,
+    )
+
+    valid_formats = [
+        f
+        for f in analysis.allowed_formats
+        if f
+        in {
+            "single_choice",
+            "multiple_choice",
+            "scenario",
+            "case_study",
+            "matching",
+            "ordering",
+            "build_list",
+        }
+    ] or ["single_choice", "multiple_choice", "scenario"]
+
+    template.description = analysis.question_style
+    template.default_difficulty = (
+        analysis.default_difficulty
+        if analysis.default_difficulty
+        in {"foundation", "intermediate", "advanced", "expert", "brutal"}
+        else template.default_difficulty
+    )
+    template.allowed_formats = valid_formats
+    template.analysis_profile = analysis.model_dump()
+    db.commit()
+    db.refresh(template)
+    return template
+
+
 def generate_mcq_batch(
     db: Session,
     *,

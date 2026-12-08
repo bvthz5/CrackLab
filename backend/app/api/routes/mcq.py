@@ -26,7 +26,11 @@ from app.exam_engine.exam_runner import (
     start_regular_exam,
     submit_exam_session,
 )
-from app.exam_engine.mcq_generator import analyze_template_resource, generate_mcq_batch
+from app.exam_engine.mcq_generator import (
+    analyze_template_resource,
+    generate_mcq_batch,
+    reanalyze_template_resource,
+)
 from app.exam_engine.quality_control import validate_mcq_candidate
 from app.models.certifications import Certification
 from app.models.exam import ExamSession, ExamTemplate
@@ -72,25 +76,57 @@ def analyze_template(
     )
 
 
+@router.post("/templates/{template_id}/reanalyze", response_model=ExamTemplateRead)
+def reanalyze_template(
+    template_id: UUID,
+    db: Session = Depends(get_db),
+) -> ExamTemplate:
+    """Re-analyze an uploaded exam template using its original preserved resource."""
+    return reanalyze_template_resource(db, template_id=template_id)
+
+
 @router.get("/questions/stats")
 def question_bank_stats(
     certification_id: UUID = Query(...),
     db: Session = Depends(get_db),
-) -> dict[str, int]:
-    all_approved = list(
+) -> dict[str, object]:
+    approved_rows = list(
         db.scalars(
-            select(Question.id).where(
+            select(Question).where(
                 Question.certification_id == certification_id,
                 Question.validation_status == "approved",
             )
         ).all()
     )
+    all_approved = [q.id for q in approved_rows]
     exposed = get_exposed_question_ids(db, certification_id)
     unexposed = [qid for qid in all_approved if qid not in exposed]
+
+    difficulty_distribution: dict[str, int] = {
+        "foundation": 0,
+        "intermediate": 0,
+        "advanced": 0,
+        "expert": 0,
+        "brutal": 0,
+    }
+    domain_counts: dict[str, int] = {}
+    topic_counts: dict[str, int] = {}
+    for q in approved_rows:
+        difficulty_distribution[q.difficulty] = difficulty_distribution.get(q.difficulty, 0) + 1
+        if q.domain_id:
+            dkey = str(q.domain_id)
+            domain_counts[dkey] = domain_counts.get(dkey, 0) + 1
+        if q.topic_id:
+            tkey = str(q.topic_id)
+            topic_counts[tkey] = topic_counts.get(tkey, 0) + 1
+
     return {
         "total_approved": len(all_approved),
         "previously_exposed": len(all_approved) - len(unexposed),
         "fresh_unexposed": len(unexposed),
+        "difficulty_distribution": difficulty_distribution,
+        "domain_counts": domain_counts,
+        "topic_counts": topic_counts,
     }
 
 
@@ -210,7 +246,9 @@ def start_exam(
         duration_minutes=payload.duration_minutes,
         difficulty=payload.difficulty,
         domain_id=payload.domain_id,
+        topic_id=payload.topic_id,
         template_id=payload.template_id,
+        exam_mode=payload.exam_mode,
         exclude_previously_exposed=payload.exclude_previously_exposed,
         auto_generate_if_insufficient=payload.auto_generate_if_insufficient,
     )
@@ -220,28 +258,48 @@ def start_exam(
 @router.get("/exams")
 def list_exam_sessions(
     certification_id: UUID | None = Query(default=None),
+    session_type: str | None = Query(default=None),
+    session_status: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
     stmt = (
         select(ExamSession)
-        .options(selectinload(ExamSession.result), selectinload(ExamSession.certification))
+        .options(
+            selectinload(ExamSession.result),
+            selectinload(ExamSession.certification),
+            selectinload(ExamSession.session_questions),
+        )
         .order_by(ExamSession.started_at.desc())
-        .limit(30)
+        .limit(limit)
     )
     if certification_id is not None:
         stmt = stmt.where(ExamSession.certification_id == certification_id)
+    if session_type is not None:
+        stmt = stmt.where(ExamSession.session_type == session_type)
+    if session_status is not None:
+        stmt = stmt.where(ExamSession.status == session_status)
     sessions = list(db.scalars(stmt).all())
     return [
         {
             "session_id": str(s.id),
+            "certification_id": str(s.certification_id),
             "certification_code": s.certification.code if s.certification else "",
             "title": s.title,
             "session_type": s.session_type,
             "status": s.status,
+            "duration_seconds": s.duration_seconds,
             "started_at": s.started_at.isoformat(),
             "submitted_at": s.submitted_at.isoformat() if s.submitted_at else None,
             "percentage_score": str(s.result.percentage_score) if s.result else None,
-            "total_questions": s.result.total_questions if s.result else 0,
+            "raw_score": str(s.result.raw_score) if s.result else None,
+            "max_score": str(s.result.max_score) if s.result else None,
+            "correct_count": s.result.correct_count if s.result else 0,
+            "incorrect_count": s.result.incorrect_count if s.result else 0,
+            "answered_count": s.result.answered_count if s.result else 0,
+            "total_questions": s.result.total_questions
+            if s.result
+            else len(s.session_questions),
         }
         for s in sessions
     ]

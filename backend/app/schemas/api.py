@@ -347,6 +347,7 @@ class ExamTemplateRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     certification_id: UUID
+    source_resource_id: UUID | None = None
     name: str
     description: str
     default_question_count: int
@@ -354,6 +355,7 @@ class ExamTemplateRead(BaseModel):
     default_difficulty: str
     allowed_formats: list[str]
     analysis_profile: dict[str, Any]
+    created_at: datetime | None = None
 
 
 class MCQOptionInput(BaseModel):
@@ -402,7 +404,9 @@ class StartExamRequest(BaseModel):
     duration_minutes: int = Field(default=30, ge=1, le=240)
     difficulty: Difficulty | None = None
     domain_id: UUID | None = None
+    topic_id: UUID | None = None
     template_id: UUID | None = None
+    exam_mode: Literal["practice", "full_mock", "custom"] = "practice"
     exclude_previously_exposed: bool = True
     auto_generate_if_insufficient: bool = False
 

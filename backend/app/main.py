@@ -17,6 +17,7 @@ from app.api.routes import (
     notes,
     resources,
     revision,
+    search,
     written_exam,
 )
 from app.core.config import Settings, get_settings
@@ -99,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_router.include_router(mcq.router)
     api_router.include_router(revision.router)
     api_router.include_router(written_exam.router)
+    api_router.include_router(search.router)
 
     application.include_router(api_router)
     if settings is not None:

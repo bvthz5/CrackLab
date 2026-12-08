@@ -156,29 +156,56 @@ def submit_written_answer(
 
 
 @router.get("/submissions")
-def list_written_submissions(db: Session = Depends(get_db)) -> list[dict[str, object]]:
-    rows = list(
-        db.scalars(
-            select(WrittenSubmission)
-            .options(
-                selectinload(WrittenSubmission.written_question),
-                selectinload(WrittenSubmission.evaluation),
-            )
-            .order_by(WrittenSubmission.created_at.desc())
-            .limit(30)
-        ).all()
+def list_written_submissions(
+    certification_id: UUID | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    stmt = (
+        select(WrittenSubmission)
+        .options(
+            selectinload(WrittenSubmission.written_question).selectinload(
+                WrittenQuestion.certification
+            ),
+            selectinload(WrittenSubmission.evaluation),
+        )
+        .order_by(WrittenSubmission.created_at.desc())
+        .limit(limit)
     )
+    if certification_id is not None:
+        stmt = stmt.join(
+            WrittenQuestion, WrittenSubmission.written_question_id == WrittenQuestion.id
+        ).where(WrittenQuestion.certification_id == certification_id)
+    rows = list(db.scalars(stmt).all())
     return [
         {
             "submission_id": str(s.id),
             "written_question_id": str(s.written_question_id),
+            "certification_id": str(s.written_question.certification_id)
+            if s.written_question
+            else None,
+            "certification_code": (
+                s.written_question.certification.code
+                if s.written_question and s.written_question.certification
+                else ""
+            ),
+            "answer_format": s.written_question.answer_format if s.written_question else "",
+            "difficulty": s.written_question.difficulty if s.written_question else "expert",
             "prompt_text": s.written_question.prompt_text if s.written_question else "",
             "user_answer": s.user_answer,
             "expected_answer": s.written_question.expected_answer if s.written_question else "",
+            "accepted_alternatives": (
+                s.written_question.accepted_alternatives if s.written_question else []
+            ),
             "is_correct": s.evaluation.is_correct if s.evaluation else False,
             "marks_awarded": str(s.evaluation.marks_awarded) if s.evaluation else "0.00",
             "max_marks": str(s.evaluation.max_marks) if s.evaluation else "0.00",
+            "percentage_score": str(s.evaluation.percentage_score) if s.evaluation else "0.00",
             "evaluation_method": s.evaluation.evaluation_method if s.evaluation else "pending",
+            "explanation": s.evaluation.explanation if s.evaluation else "",
+            "missing_points": s.evaluation.missing_points if s.evaluation else [],
+            "incorrect_statements": s.evaluation.incorrect_statements if s.evaluation else [],
+            "improvement_suggestions": s.evaluation.improvement_suggestions if s.evaluation else [],
             "created_at": s.created_at.isoformat(),
         }
         for s in rows

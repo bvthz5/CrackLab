@@ -87,6 +87,38 @@ export interface AIModelsResponse {
   readonly error: string | null;
 }
 
+export interface SafeRuntimeConfig {
+  readonly app_name: string;
+  readonly app_env: string;
+  readonly app_version: string;
+  readonly log_level: string;
+  readonly db_host: string;
+  readonly db_port: number;
+  readonly db_name: string;
+  readonly auto_init_db: boolean;
+  readonly auto_seed_catalog: boolean;
+  readonly ai_provider: string;
+  readonly ollama_base_url: string;
+  readonly ollama_model: string;
+  readonly ollama_num_ctx: number;
+  readonly ollama_num_parallel: number;
+  readonly ollama_think: boolean;
+  readonly ai_temperature: number;
+  readonly ai_max_tokens: number;
+  readonly ai_timeout_seconds: number;
+  readonly ai_max_retries: number;
+  readonly similarity_duplicate_threshold: number;
+  readonly auto_download_enabled: boolean;
+  readonly cors_allowed_origins: readonly string[];
+}
+
+export interface AIModelSelectResponse {
+  readonly status: "updated";
+  readonly selected_model: string;
+  readonly persisted_to_env: boolean;
+  readonly installed_models: readonly string[];
+}
+
 export type AITaskType =
   | "text"
   | "json"
@@ -207,6 +239,15 @@ export interface CertificationRead {
   readonly domains: readonly DomainRead[];
 }
 
+export interface DashboardActivityItem {
+  readonly type: "exam" | "note" | "resource" | "revision";
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly timestamp: string;
+  readonly href: string;
+}
+
 export interface DashboardSummary {
   readonly certifications: readonly {
     readonly id: string;
@@ -214,20 +255,30 @@ export interface DashboardSummary {
     readonly title: string;
     readonly level: string;
     readonly description: string;
+    readonly official_study_guide_url?: string;
     readonly retirement_date: string | null;
     readonly successor_notes: string | null;
     readonly domain_count: number;
+    readonly domains_covered_count: number;
     readonly approved_mcq_count: number;
     readonly written_question_count: number;
     readonly note_count: number;
+    readonly understood_note_count: number;
+    readonly needs_revision_note_count: number;
     readonly resource_count: number;
+    readonly exam_attempts_count: number;
+    readonly average_score: number | null;
+    readonly unresolved_incorrect_count: number;
   }[];
   readonly total_exams_completed: number;
   readonly average_practice_score: number;
+  readonly total_questions_attempted: number;
   readonly incorrect_question_count: number;
   readonly unresolved_incorrect_count: number;
   readonly resolved_incorrect_count: number;
   readonly revision_progress_pct: number;
+  readonly notes_needing_revision_count: number;
+  readonly topics_needing_revision_count: number;
   readonly recent_exam_history: readonly {
     readonly session_id: string;
     readonly certification_code: string;
@@ -238,9 +289,12 @@ export interface DashboardSummary {
     readonly percentage_score: number | null;
     readonly total_questions: number;
   }[];
+  readonly recent_activity: readonly DashboardActivityItem[];
   readonly weak_topics: readonly {
     readonly topic_id: string;
     readonly topic_name: string;
+    readonly domain_name?: string;
+    readonly certification_code?: string;
     readonly total_attempts: number;
     readonly correct_attempts: number;
     readonly accuracy_pct: number;
@@ -387,12 +441,43 @@ export interface CanonicalSectionItem {
 export interface ExamTemplateRead {
   readonly id: string;
   readonly certification_id: string;
+  readonly source_resource_id: string | null;
   readonly name: string;
   readonly description: string;
   readonly default_question_count: number;
   readonly duration_minutes: number;
   readonly default_difficulty: string;
   readonly allowed_formats: readonly string[];
+  readonly analysis_profile: Record<string, unknown>;
+  readonly created_at: string | null;
+}
+
+export interface QuestionBankStats {
+  readonly total_approved: number;
+  readonly previously_exposed: number;
+  readonly fresh_unexposed: number;
+  readonly difficulty_distribution: Record<string, number>;
+  readonly domain_counts: Record<string, number>;
+  readonly topic_counts: Record<string, number>;
+}
+
+export interface ExamSessionSummary {
+  readonly session_id: string;
+  readonly certification_id: string;
+  readonly certification_code: string;
+  readonly title: string;
+  readonly session_type: string;
+  readonly status: string;
+  readonly duration_seconds: number;
+  readonly started_at: string;
+  readonly submitted_at: string | null;
+  readonly percentage_score: string | null;
+  readonly raw_score: string | null;
+  readonly max_score: string | null;
+  readonly correct_count: number;
+  readonly incorrect_count: number;
+  readonly answered_count: number;
+  readonly total_questions: number;
 }
 
 export interface ActiveExamQuestion {
@@ -454,6 +539,12 @@ export interface ExamReviewResponse {
       readonly correct: number;
       readonly percentage: number;
     }[];
+    readonly difficulty_breakdown?: readonly {
+      readonly difficulty: string;
+      readonly total: number;
+      readonly correct: number;
+      readonly percentage: number;
+    }[];
     readonly weak_areas: readonly { readonly topic_name: string; readonly percentage: number }[];
     readonly revision_recommendations: readonly string[];
   };
@@ -476,6 +567,11 @@ export interface ExamReviewResponse {
       readonly is_correct: boolean;
       readonly distractor_explanation: string;
     }[];
+    readonly source_references?: readonly {
+      readonly source_title: string;
+      readonly source_url_or_path: string;
+      readonly is_inferred: boolean;
+    }[];
   }[];
 }
 
@@ -483,7 +579,10 @@ export interface IncorrectQuestionItem {
   readonly id: string;
   readonly question_id: string;
   readonly certification_id: string;
+  readonly certification_code?: string;
+  readonly domain_id?: string | null;
   readonly topic_id: string | null;
+  readonly topic_name?: string;
   readonly question_text: string;
   readonly scenario_text: string | null;
   readonly difficulty: string;
@@ -499,12 +598,66 @@ export interface IncorrectQuestionItem {
   readonly times_wrong: number;
   readonly times_retried_correctly: number;
   readonly is_resolved: boolean;
+  readonly first_wrong_at?: string;
   readonly last_wrong_at: string;
+  readonly resolved_at?: string | null;
+}
+
+export interface WeakTopicItem {
+  readonly topic_id: string;
+  readonly topic_name: string;
+  readonly domain_id: string;
+  readonly domain_code: string;
+  readonly domain_name: string;
+  readonly certification_id: string;
+  readonly certification_code: string;
+  readonly total_attempts: number;
+  readonly correct_attempts: number;
+  readonly incorrect_attempts: number;
+  readonly accuracy_pct: number;
+  readonly unresolved_incorrect_count: number;
+  readonly last_practiced_at: string | null;
+}
+
+export interface RevisionSessionHistoryItem {
+  readonly id: string;
+  readonly exam_session_id: string;
+  readonly certification_id: string;
+  readonly certification_code: string;
+  readonly revision_mode: "mode_a_original_errors" | "mode_b_fresh_on_mistakes";
+  readonly title: string;
+  readonly status: string;
+  readonly source_question_count: number;
+  readonly percentage_score: string | null;
+  readonly correct_count: number;
+  readonly total_questions: number;
+  readonly created_at: string;
+}
+
+export interface UnresolvedWrittenItem {
+  readonly submission_id: string;
+  readonly written_question_id: string;
+  readonly certification_id: string;
+  readonly certification_code: string;
+  readonly answer_format: string;
+  readonly difficulty: string;
+  readonly prompt_text: string;
+  readonly user_answer: string;
+  readonly expected_answer: string;
+  readonly marks_awarded: string;
+  readonly max_marks: string;
+  readonly percentage_score: string;
+  readonly evaluation_method: string;
+  readonly missing_points: readonly string[];
+  readonly explanation: string;
+  readonly submitted_at: string;
 }
 
 export interface WrittenQuestionItem {
   readonly id: string;
   readonly certification_id: string;
+  readonly domain_id?: string | null;
+  readonly topic_id?: string | null;
   readonly answer_format: string;
   readonly grading_mode: string;
   readonly difficulty: Difficulty;
@@ -538,4 +691,61 @@ export interface WrittenEvaluationResponse {
     readonly max_marks: number;
     readonly notes?: string;
   }[];
+}
+
+export interface WrittenSubmissionHistoryItem {
+  readonly submission_id: string;
+  readonly written_question_id: string;
+  readonly certification_id: string | null;
+  readonly certification_code: string;
+  readonly answer_format: string;
+  readonly difficulty: string;
+  readonly prompt_text: string;
+  readonly user_answer: string;
+  readonly expected_answer: string;
+  readonly accepted_alternatives: readonly string[];
+  readonly is_correct: boolean;
+  readonly marks_awarded: string;
+  readonly max_marks: string;
+  readonly percentage_score: string;
+  readonly evaluation_method: string;
+  readonly explanation: string;
+  readonly missing_points: readonly string[];
+  readonly incorrect_statements: readonly string[];
+  readonly improvement_suggestions: readonly string[];
+  readonly created_at: string;
+}
+
+export type GlobalSearchScope =
+  | "all"
+  | "notes"
+  | "topics"
+  | "resources"
+  | "templates"
+  | "questions";
+
+export interface GlobalSearchHit {
+  readonly type: "note" | "topic" | "resource" | "template" | "question";
+  readonly id: string;
+  readonly title: string;
+  readonly snippet: string;
+  readonly certification_id: string | null;
+  readonly certification_code: string;
+  readonly badge: string;
+  readonly href: string;
+  readonly updated_at: string;
+}
+
+export interface GlobalSearchResponse {
+  readonly query: string;
+  readonly scope: GlobalSearchScope;
+  readonly total: number;
+  readonly counts: {
+    readonly notes: number;
+    readonly topics: number;
+    readonly resources: number;
+    readonly templates: number;
+    readonly questions: number;
+  };
+  readonly results: readonly GlobalSearchHit[];
 }
