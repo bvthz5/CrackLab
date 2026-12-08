@@ -6,13 +6,31 @@ Never deletes or overwrites user data, notes, questions, or exam history.
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from typing import Any, TypedDict
 
 from app.models.certifications import Certification, ExamDomain, ExamTopic
 from app.models.exam import ExamTemplate
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-CERTIFICATION_CATALOG = [
+DomainSpec = tuple[str, str, int, int, list[tuple[str, str]]]
+
+
+class CertificationCatalogItem(TypedDict):
+    code: str
+    title: str
+    level: str
+    description: str
+    official_study_guide_url: str
+    retirement_date: date | None
+    successor_notes: str | None
+    default_duration_minutes: int
+    allowed_formats: list[str]
+    analysis_profile: dict[str, Any]
+    domains: list[DomainSpec]
+
+
+CERTIFICATION_CATALOG: list[CertificationCatalogItem] = [
     {
         "code": "AZ-900",
         "title": "Azure Fundamentals",
@@ -23,6 +41,28 @@ CERTIFICATION_CATALOG = [
         "successor_notes": None,
         "default_duration_minutes": 45,
         "allowed_formats": ["single_choice", "multiple_choice", "scenario", "matching"],
+        "analysis_profile": {
+            "passing_score": 700,
+            "question_count_range": "40-60",
+            "exam_duration_minutes": 45,
+            "seat_duration_minutes": 65,
+            "open_book_ms_learn": False,
+            "options_per_question": 4,
+            "single_vs_multi_ratio": "65% single_choice, 20% multiple_choice, 15% matching/hot_area",
+            "scenario_depth": "foundational_conceptual",
+            "distractor_style": "plausible_azure_misconceptions",
+            "single_and_multi_select": True,
+            "navigation_rules": "Closed-book; no case studies or live labs; review flagged items before submitting.",
+            "high_frequency_traps": [
+                "CapEx vs OpEx and consumption-based cloud economics",
+                "Shared responsibility boundaries across IaaS, PaaS, and SaaS",
+                "Scalability vs elasticity vs high availability vs disaster recovery",
+                "Availability Zones vs Region Pairs vs Resource Groups",
+                "Azure RBAC vs Azure Policy vs Resource Locks",
+                "Pricing Calculator vs TCO Calculator vs Cost Management",
+                "Azure Advisor vs Azure Monitor vs Azure Service Health",
+            ],
+        },
         "domains": [
             (
                 "AZ900-D1",
@@ -75,6 +115,28 @@ CERTIFICATION_CATALOG = [
             "ordering",
             "build_list",
         ],
+        "analysis_profile": {
+            "passing_score": 700,
+            "question_count_range": "40-60",
+            "exam_duration_minutes": 100,
+            "seat_duration_minutes": 120,
+            "open_book_ms_learn": True,
+            "options_per_question": 4,
+            "single_vs_multi_ratio": "55% single_choice/scenario, 20% multiple_choice, 15% case_study/yes_no, 10% hot_area/build_list",
+            "scenario_depth": "hands_on_admin_troubleshooting",
+            "distractor_style": "plausible_azure_misconceptions",
+            "single_and_multi_select": True,
+            "navigation_rules": "Open-book Microsoft Learn available (no extra clock time); Case Studies and Yes/No problem-solution series are locked once submitted.",
+            "high_frequency_traps": [
+                "Control-plane vs data-plane RBAC roles and Resource Locks overriding Owner",
+                "Storage SAS vs access keys vs Entra auth, and LRS/ZRS/GRS/GZRS redundancy limits",
+                "App Service deployment slot SKU minimums and VM Availability Set vs Zone limits",
+                "VNet peering non-transitivity, overlapping CIDRs, and gateway transit",
+                "Dual NSG evaluation order (Subnet + NIC) and UDR next-hop routing",
+                "Private Endpoints with Private DNS Zones vs Service Endpoints",
+                "Recovery Services Vault region placement for Azure Backup vs Site Recovery",
+            ],
+        },
         "domains": [
             (
                 "AZ104-D1",
@@ -146,6 +208,28 @@ CERTIFICATION_CATALOG = [
             "ordering",
             "build_list",
         ],
+        "analysis_profile": {
+            "passing_score": 700,
+            "question_count_range": "40-60",
+            "exam_duration_minutes": 120,
+            "seat_duration_minutes": 140,
+            "open_book_ms_learn": True,
+            "options_per_question": 4,
+            "single_vs_multi_ratio": "55% single_choice/scenario, 20% multiple_choice, 15% case_study/yes_no, 10% hot_area/build_list",
+            "scenario_depth": "multi_step_enterprise_devops",
+            "distractor_style": "plausible_azure_misconceptions",
+            "single_and_multi_select": True,
+            "navigation_rules": "Open-book Microsoft Learn available; Case Studies and Yes/No series are locked once submitted; AZ-400 retires Feb 1, 2027 (successor AZ-401).",
+            "high_frequency_traps": [
+                "Domain 3 (Build and release pipelines) accounts for 50-55% of exam weight",
+                "Azure Pipelines YAML templates (extends vs includes) vs Environment Approvals & Checks",
+                "GitHub Actions OIDC federated identity (id-token: write) vs stored secrets",
+                "Git merge strategies (squash vs rebase vs semi-linear) and git history secret purging",
+                "Azure Artifacts feed views (@Local/@Prerelease/@Release), upstream sources, SemVer/CalVer",
+                "Blue-Green vs Canary vs Rolling deployments and Azure App Configuration feature flags",
+                "GitHub Advanced Security / Defender for DevOps (CodeQL, Dependabot, secret scanning) & Key Vault",
+            ],
+        },
         "domains": [
             (
                 "AZ400-D1",
@@ -216,6 +300,15 @@ def seed_certifications(session: Session) -> int:
                     dom.source_url = item["official_study_guide_url"]
                 if dom.last_verified_at is None:
                     dom.last_verified_at = verified_now
+            default_tpl = session.scalars(
+                select(ExamTemplate).where(
+                    ExamTemplate.certification_id == cert.id,
+                    ExamTemplate.source_resource_id.is_(None),
+                    ExamTemplate.name == f"{cert.code} Brutal Simulation Template",
+                )
+            ).first()
+            if default_tpl is not None and "passing_score" not in (default_tpl.analysis_profile or {}):
+                default_tpl.analysis_profile = dict(item["analysis_profile"])
             continue
 
         cert = Certification(
@@ -264,12 +357,7 @@ def seed_certifications(session: Session) -> int:
                 duration_minutes=item["default_duration_minutes"],
                 default_difficulty="brutal",
                 allowed_formats=item["allowed_formats"],
-                analysis_profile={
-                    "options_per_question": 4,
-                    "scenario_depth": "multi_step_enterprise",
-                    "distractor_style": "plausible_azure_misconceptions",
-                    "single_and_multi_select": True,
-                },
+                analysis_profile=dict(item["analysis_profile"]),
             )
         )
         inserted += 1
