@@ -1,0 +1,70 @@
+# =============================================================================
+# CrackLab — Git Ignore Rules
+# =============================================================================
+
+# Environment & Secrets (never commit real credentials; keep *.example templates)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Python & Backend tooling
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+env/
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyrefly_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Node.js / Next.js / TypeScript
+node_modules/
+.next/
+out/
+.vercel/
+next-env.d.ts
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# Local uploaded study materials (PDF, DOCX, TXT, Markdown)
+backend/uploads/
+
+# Local databases, test artifacts, backups & logs
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.dump
+*.backup
+*.sql.bak
+*.log
+logs/
+*.tmp
+*.temp
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
